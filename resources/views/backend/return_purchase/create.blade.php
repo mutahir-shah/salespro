@@ -67,13 +67,12 @@
                                                         }
 
                                                         $tax = DB::table('taxes')->where('rate',$product_purchase->tax_rate)->first();
-                                                        if($product_data->type == 'standard'){
-                                                            $unit = DB::table('units')->select('unit_name')->find($product_data->unit_id);
-                                                           $unit_name = $unit->unit_name;
-                                                        }
-                                                        else {
-                                                            $unit_name = 'n/a';
-                                                        }
+                                                        $purchase_unit = $product_purchase->purchase_unit_id
+                                                            ? DB::table('units')->select('unit_name')->find($product_purchase->purchase_unit_id)
+                                                            : null;
+                                                        $unit_name = $product_data->type == 'standard' && $purchase_unit
+                                                            ? $purchase_unit->unit_name
+                                                            : 'n/a';
                                                         $product_batch_data = \App\Models\ProductBatch::select('batch_no')->find($product_purchase->product_batch_id);
                                                     ?>
                                                         <td>{{$product_data->name}}</td>
