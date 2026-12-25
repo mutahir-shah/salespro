@@ -292,7 +292,8 @@ class HomeController extends Controller
                 })->sum('amount');
 
             $revenue = $total_sale - $return + $income;
-            $profit = $revenue + $purchase_return - $product_cost - $expense;
+            //$profit = $revenue + $purchase_return - $product_cost - $expense; OLD
+            $profit = $revenue - $product_cost - $expense;
         } else {
             config()->set('database.connections.mysql.strict', false);
             DB::reconnect();
@@ -402,12 +403,9 @@ class HomeController extends Controller
 
 
             $revenue = $total_sale - $return + $income;
-            $profit = $revenue + $purchase_return - $product_cost;
-
-            $FinalProfit = $revenue + $purchase_return - $product_cost - $expense;
-
-
-
+            // $profit = $revenue + $purchase_return - $product_cost;
+            $profit = $revenue - $product_cost;
+            $FinalProfit = $profit - $expense;
         }
         // ✅ return all 8 values
 
