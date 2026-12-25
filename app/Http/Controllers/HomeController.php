@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BillerCommission;
 use Cache;
 use Printing;
 use Exception;
@@ -10,7 +11,7 @@ use Carbon\Carbon;
 use App\Models\Account;
 use Illuminate\Http\Request;
 use App\Models\{Sale, Unit, Income, Biller, Expense, Payment, Payroll, Product, Returns, Customer, Employee, Purchase, Quotation, Product_Sale, ReturnPurchase};
-use App\Models\{ProductPurchase, RewardPointSetting, Product_Warehouse, BillerCommission};
+use App\Models\{ProductPurchase, RewardPointSetting, Product_Warehouse};
 use App\Traits\AutoUpdateTrait;
 use App\Traits\ENVFilePutContent;
 use Spatie\Permission\Models\Role;
@@ -291,7 +292,8 @@ class HomeController extends Controller
                 })->sum('amount');
 
             $revenue = $total_sale - $return + $income;
-            $profit = $revenue + $purchase_return - $product_cost - $expense;
+            //$profit = $revenue + $purchase_return - $product_cost - $expense; OLD
+            $profit = $revenue - $product_cost - $expense;
         } else {
             config()->set('database.connections.mysql.strict', false);
             DB::reconnect();
@@ -371,16 +373,6 @@ class HomeController extends Controller
                     $q->where('warehouse_id', $warehouse_id);
                 })->sum('amount');
 
-
-            $expense = $expense + $paid_commission + $payroll_amount;
-
-
-            $income = Income::whereBetween('created_at', [$start_date, $end_date])
-                ->when($warehouse_id != 0, function ($q) use ($warehouse_id) {
-                    $q->where('warehouse_id', $warehouse_id);
-                })->sum('amount');
-
-            //$payroll_amount = Payroll::whereBetween('created_at', [Carbon::parse($start_date)->startOfDay(), Carbon::parse($end_date)->endOfDay()])->sum('amount');
             $start_month = Carbon::parse($start_date)->format('Y-m');
             $end_month = Carbon::parse($end_date)->format('Y-m');
 
@@ -391,6 +383,18 @@ class HomeController extends Controller
                     });
                 })->sum('amount');
 
+
+
+            $expense = $expense + $paid_commission + $payroll_amount;
+
+
+            $income = Income::whereBetween('created_at', [$start_date, $end_date])
+                ->when($warehouse_id != 0, function ($q) use ($warehouse_id) {
+                    $q->where('warehouse_id', $warehouse_id);
+                })->sum('amount');
+
+
+
             $billers = $this->getTotalEmployees($warehouse_id);
             $remaining_stock = $this->totalQuantity($warehouse_id);
             $totalQuantitySold = $this->totalQuantitySold($warehouse_id, $start_date, $end_date);
@@ -399,12 +403,9 @@ class HomeController extends Controller
 
 
             $revenue = $total_sale - $return + $income;
-            $profit = $revenue + $purchase_return - $product_cost;
-
-            $FinalProfit = $revenue + $purchase_return - $product_cost - $expense;
-
-
-
+            // $profit = $revenue + $purchase_return - $product_cost;
+            $profit = $revenue - $product_cost;
+            $FinalProfit = $profit - $expense;
         }
         // ✅ return all 8 values
 
@@ -447,6 +448,7 @@ class HomeController extends Controller
         $result = Product::query()
             ->join('product_warehouse as pw', 'products.id', '=', 'pw.product_id')
             ->where('products.is_active', 1)->where('pw.qty', '>', 0)
+            ->where('pw.warehouse_id', '<>', '2')
             ->when($warehouse_id, function ($query) use ($warehouse_id) {
                 $query->where('pw.warehouse_id', $warehouse_id);
             })->selectRaw("COALESCE(SUM(pw.qty * products.price),0) as selling_cost,COALESCE(SUM(pw.qty * products.cost),0) as product_cost")->first();
@@ -470,22 +472,15 @@ class HomeController extends Controller
     private function getTotalDues()
     {
         // Supplier dues
-        // $supplier_total_dues = Purchase::whereNull('deleted_at')->selectRaw('COALESCE(SUM(grand_total - paid_amount),0) as remaining_balance')->value('remaining_balance');
-        // $total_returned = DB::table('return_purchases')->selectRaw('COALESCE(SUM(grand_total),0) as total')->value('total');
-        // $supplier_total_dues = max(0, $supplier_total_dues - $total_returned);
+        $supplier_total_dues = Purchase::whereNull('deleted_at')->selectRaw('COALESCE(SUM(grand_total - paid_amount),0) as remaining_balance')->value('remaining_balance');
+        $total_returned = DB::table('return_purchases')->selectRaw('COALESCE(SUM(grand_total),0) as total')->value('total');
+        $supplier_total_dues = max(0, $supplier_total_dues - $total_returned);
 
-        $total_purchases = Purchase::select('id', 'grand_total')
-            ->where(function ($q) {
-                $q->where('purchases.purchase_type', '!=', 'opening balance')->orWhereNull('purchases.purchase_type');
-            })->whereNull('deleted_at')->sum('grand_total');
-        $total_paid = Payment::join('purchases', 'purchases.id', '=', 'payments.purchase_id')
-            ->whereNull('purchases.deleted_at')->sum('payments.amount');
-        $total_returns = ReturnPurchase::sum('grand_total');
-        $supplier_total_dues = $total_purchases - $total_returns - $total_paid;
         // Customer dues (FAST QUERY)
         $customer_total_dues = Sale::whereNull('deleted_at')
             ->where('customer_id', '!=', 1)->where(function ($q) {
-                $q->where('sale_type', '!=', 'opening balance')->orWhereNull('sale_type');
+                $q->where('sale_type', '!=', 'opening balance')
+                    ->orWhereNull('sale_type');
             })->selectRaw('COALESCE(SUM(grand_total - paid_amount),0) as remaining_balance')->value('remaining_balance');
 
         return [
@@ -499,13 +494,13 @@ class HomeController extends Controller
     {
         $remaining = Product_Warehouse::when($warehouse_id, function ($q) use ($warehouse_id) {
             $q->where('warehouse_id', $warehouse_id);
-        })->sum('qty');
+        })->where('warehouse_id', '<>', '2')->sum('qty');
         return $remaining;
     }
 
     public function totalCostValue($warehouse_id = null)
     {
-        return Product_Warehouse::with('product')
+        return Product_Warehouse::with('product')->where('warehouse_id', '<>', '2')
             ->when(
                 $warehouse_id,
                 fn($q) => $q->where('warehouse_id', $warehouse_id)
@@ -516,7 +511,7 @@ class HomeController extends Controller
 
     public function totalSaleValue($warehouse_id = null)
     {
-        return Product_Warehouse::with('product')
+        return Product_Warehouse::with('product')->where('warehouse_id', '<>', '2')
             ->when(
                 $warehouse_id,
                 fn($q) => $q->where('warehouse_id', $warehouse_id)
@@ -549,25 +544,32 @@ class HomeController extends Controller
     {
         $start_date = Carbon::now()->startOfMonth();
         $end_date = Carbon::now()->endOfMonth();
+
         if (!empty($request->starting_date)) {
             $start_date = Carbon::parse($request->starting_date)->startOfDay();
         }
         if (!empty($request->ending_date)) {
             $end_date = Carbon::parse($request->ending_date)->endOfDay();
         }
+
         $warehouse_id = $request->warehouse_id;
         $category_id = $request->category_id; // pass this from frontend
+
         $total = Expense::join('expense_categories', 'expenses.expense_category_id', '=', 'expense_categories.id')
             ->leftJoin('warehouses', 'expenses.warehouse_id', '=', 'warehouses.id')
             ->selectRaw('
             expense_categories.name as category_name,
             COALESCE(SUM(expenses.amount), 0) as total_amount
-        ')->whereBetween('expenses.created_at', [$start_date, $end_date])
+        ')
+            ->whereBetween('expenses.created_at', [$start_date, $end_date])
             ->when($warehouse_id, function ($query, $warehouse_id) {
                 return $query->where('expenses.warehouse_id', $warehouse_id);
-            })->when($category_id, function ($query, $category_id) {
+            })
+            ->when($category_id, function ($query, $category_id) {
                 return $query->where('expenses.expense_category_id', $category_id);
-            })->groupBy('expense_categories.id', 'expense_categories.name')->first();
+            })
+            ->groupBy('expense_categories.id', 'expense_categories.name')
+            ->first();
 
         // In case no rows matched
         if (!$total) {
